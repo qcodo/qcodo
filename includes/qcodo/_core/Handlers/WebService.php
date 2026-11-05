@@ -41,25 +41,29 @@ abstract class WebService extends Base {
 		$template = file_get_contents(dirname(__FILE__) . '/ErrorPageTemplate.html');
 
 		$viewer = new \QErrorLogViewer(__ERROR_LOG__);
-		$errorXmlArray = $viewer->GetAsDataSource();
+		$errorArray = $viewer->GetAsDataSource();
 
 		$body = '';
 
-		foreach ($errorXmlArray as $errorXml) {
-			$date = new \QDateTime($errorXml->isoDateTime);
-			$type = (htmlentities((string) $errorXml->type)) ?? 'Other';
-			$title = htmlentities($errorXml->title);
+		foreach ($errorArray as $error) {
+			$value = function ($key) use ($error) { return isset($error->$key) ? (string) $error->$key : ''; };
+
+			$date = new \QDateTime($value('isoDateTime'));
+			$type = htmlentities($value('type') !== '' ? $value('type') : 'Other');
+			$title = htmlentities($value('title'));
 			$serverAndScript = sprintf('<strong>%s</strong><br/><span class="meta">%s</span>',
-				htmlentities($errorXml->script),
-				htmlentities($errorXml->server)
+				htmlentities($value('script')),
+				htmlentities($value('server'))
 			);
+			// For a web request, the client's IP is worth seeing next to its user agent
 			$agent = sprintf('<span class="meta">%s</span>',
-				htmlentities($errorXml->agent)
+				htmlentities(trim($value('agent') . ($value('clientIp') !== '' ? ' (' . $value('clientIp') . ')' : '')))
 			);
+			$filename = rawurlencode($value('filename'));
 
 			$body .= '<tr>';
-			$body .= sprintf('<td><a href="%s/view/%s">View</a></td>', $viewErrorLogCommand, $errorXml->filename);
-			$body .= sprintf('<td><a href="%s/delete/%s">Delete</a></td>', $viewErrorLogCommand, $errorXml->filename);
+			$body .= sprintf('<td><a href="%s/view/%s">View</a></td>', $viewErrorLogCommand, $filename);
+			$body .= sprintf('<td><a href="%s/delete/%s">Delete</a></td>', $viewErrorLogCommand, $filename);
 			$body .= sprintf('<td>%s</td>', $date);
 			$body .= sprintf('<td>%s</td>', $type);
 			$body .= sprintf('<td>%s</td>', $title);

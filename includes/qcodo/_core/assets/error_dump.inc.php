@@ -161,15 +161,4 @@
 	</body>
 </html>
 
-<?php if (QErrorHandler::$FileNameOfError) { ?>
-<!--qcodo--<error valid="true">
-<type><?php print(QErrorHandler::$Type); ?></type>
-<title><?php print(QErrorHandler::$Message); ?></title>
-<datetime><?php print(QErrorHandler::$DateTimeOfError); ?></datetime>
-<isoDateTime><?php print(QErrorHandler::$IsoDateTimeOfError); ?></isoDateTime>
-<filename><?php print(QErrorHandler::$FileNameOfError); ?></filename>
-<script><?php print($_SERVER["PHP_SELF"]); ?></script>
-<server><?php print($_SERVER['SERVER_NAME']); ?></server>
-<agent><?php if (array_key_exists('HTTP_USER_AGENT', $_SERVER)) print($_SERVER['HTTP_USER_AGENT']); ?></agent>
-</error>-->
-<?php } ?>
+<?php if (QErrorHandler::$FileNameOfError) print(QErrorHandler::GetMetadataComment(false)); ?>

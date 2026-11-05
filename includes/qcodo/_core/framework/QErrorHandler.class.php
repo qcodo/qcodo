@@ -35,6 +35,20 @@
 
 		public static $CliReportWidth = 138;
 
+		/**
+		 * The logged error dump ends with its metadata as JSON, inside an HTML comment:
+		 *     <!--qcodo-json:{"valid":true,"type":"Exception",...}-->
+		 * (QErrorLogViewer reads it back.)  The JSON is encoded with JSON_HEX_TAG, so it can never contain
+		 * a ">", and the first "-->" after the marker is always the end of it.
+		 */
+		const MetadataMarker = '<!--qcodo-json:';
+		const MetadataEndMarker = '-->';
+
+		/**
+		 * Version of the metadata's JSON structure, as its "version" property
+		 */
+		const MetadataVersion = 1;
+
 		protected static function Run() {
 			// Get the RenderedPage (if applicable)
 			if (ob_get_length()) {
@@ -98,7 +112,8 @@
 			$strMicrotime = substr($strParts[0], 2);
 			$intTimestamp = $strParts[1];
 			QErrorHandler::$DateTimeOfError = date('l, F j Y, g:i:s.' . $strMicrotime . ' A T', $intTimestamp);
-			QErrorHandler::$IsoDateTimeOfError = date('Y-m-d H:i:s T', $intTimestamp);
+			// ISO 8601, always in UTC, to the millisecond (e.g. 2026-11-04T21:32:17.935Z)
+			QErrorHandler::$IsoDateTimeOfError = gmdate('Y-m-d\TH:i:s', $intTimestamp) . '.' . substr($strMicrotime, 0, 3) . 'Z';
 			if (defined('__ERROR_LOG__') && __ERROR_LOG__ && defined('ERROR_LOG_FLAG') && ERROR_LOG_FLAG)
 				QErrorHandler::$FileNameOfError = sprintf('qcodo_error_%s_%s.html', date('Y-m-d_His', $intTimestamp), $strMicrotime);
 		}
@@ -179,6 +194,92 @@
 		}
 
 
+
+		/**
+		 * The metadata of the error currently being handled (CalculateProperties() must have run), as the
+		 * associative array that the logged dump embeds as JSON (see GetMetadataComment()) and that
+		 * QErrorLogViewer reads back.  Also usable by an application that wants to log the error elsewhere,
+		 * e.g. as a structured log line.
+		 *
+		 * Always present: valid, version, type, objectType, title, additionalMessage, datetime, isoDateTime,
+		 * filename, sourceFile, sourceLine, stackTrace, attributes, consoleMode, script, server and agent.
+		 * For a web request also: httpMethod, requestUri, httpHost, clientIp and requestId (Apache's
+		 * mod_unique_id UNIQUE_ID, if enabled).  Anything not known is null.
+		 *
+		 * script / server / agent keep the meanings they had in the old XML metadata: for a web request, the
+		 * PHP_SELF, SERVER_NAME and User-Agent; for the CLI, "PHP CLI <script>", the working directory and the
+		 * user it ran as.
+		 * @param boolean $blnConsoleModeFlag
+		 * @return array
+		 */
+		public static function GetMetadata($blnConsoleModeFlag) {
+			$strAttributeArray = array();
+			foreach (QErrorHandler::$ErrorAttributeArray as $objErrorAttribute) {
+				$strAttributeArray[] = array(
+					'label' => $objErrorAttribute->Label,
+					'contents' => (is_scalar($objErrorAttribute->Contents) || is_null($objErrorAttribute->Contents)) ?
+						$objErrorAttribute->Contents : QErrorHandler::VarExport($objErrorAttribute->Contents, false),
+					'multiLine' => (boolean) $objErrorAttribute->MultiLine
+				);
+			}
+
+			$mixMetadataArray = array(
+				'valid' => true,
+				'version' => QErrorHandler::MetadataVersion,
+				'type' => QErrorHandler::$Type,
+				'objectType' => QErrorHandler::$ObjectType,
+				'title' => QErrorHandler::$Message,
+				'additionalMessage' => QErrorHandler::$AdditionalMessage ? QErrorHandler::$AdditionalMessage : null,
+				'datetime' => QErrorHandler::$DateTimeOfError,
+				'isoDateTime' => QErrorHandler::$IsoDateTimeOfError,
+				'filename' => QErrorHandler::$FileNameOfError,
+				'sourceFile' => QErrorHandler::$Filename,
+				'sourceLine' => QErrorHandler::$LineNumber,
+				'stackTrace' => QErrorHandler::$StackTrace,
+				'attributes' => $strAttributeArray,
+				'consoleMode' => (boolean) $blnConsoleModeFlag
+			);
+
+			if ($blnConsoleModeFlag) {
+				$mixMetadataArray['script'] = 'PHP CLI ' . QApplicationBase::$application->scriptName;
+				$mixMetadataArray['server'] = QErrorHandler::ServerValue('PWD');
+				$mixMetadataArray['agent'] = QErrorHandler::ServerValue('USER');
+			} else {
+				$mixMetadataArray['script'] = QErrorHandler::ServerValue('PHP_SELF');
+				$mixMetadataArray['server'] = QErrorHandler::ServerValue('SERVER_NAME');
+				$mixMetadataArray['agent'] = QErrorHandler::ServerValue('HTTP_USER_AGENT');
+				$mixMetadataArray['httpMethod'] = QErrorHandler::ServerValue('REQUEST_METHOD');
+				$mixMetadataArray['requestUri'] = QErrorHandler::ServerValue('REQUEST_URI');
+				$mixMetadataArray['httpHost'] = QErrorHandler::ServerValue('HTTP_HOST');
+				$mixMetadataArray['clientIp'] = QErrorHandler::ServerValue('REMOTE_ADDR');
+				// Apache names it REDIRECT_UNIQUE_ID after an internal redirect (e.g. a mod_rewrite rule)
+				$mixMetadataArray['requestId'] = QErrorHandler::ServerValue('UNIQUE_ID');
+				if (is_null($mixMetadataArray['requestId'])) $mixMetadataArray['requestId'] = QErrorHandler::ServerValue('REDIRECT_UNIQUE_ID');
+			}
+
+			return $mixMetadataArray;
+		}
+
+		/**
+		 * The metadata (see GetMetadata()) as the HTML comment that ends a logged error dump
+		 * @param boolean $blnConsoleModeFlag
+		 * @return string
+		 */
+		public static function GetMetadataComment($blnConsoleModeFlag) {
+			// JSON_HEX_TAG: no "<" or ">" in the JSON, so it cannot end the comment early.  An error message
+			// can hold anything (e.g. invalid UTF-8 from a database), so substitute rather than fail.
+			$strJson = json_encode(QErrorHandler::GetMetadata($blnConsoleModeFlag),
+				JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+			return "\n" . QErrorHandler::MetadataMarker . $strJson . QErrorHandler::MetadataEndMarker . "\n";
+		}
+
+		/**
+		 * @param string $strKey
+		 * @return string|null the value of $_SERVER[$strKey], or null if it is not set
+		 */
+		protected static function ServerValue($strKey) {
+			return (array_key_exists($strKey, $_SERVER) && ($_SERVER[$strKey] !== '')) ? (string) $_SERVER[$strKey] : null;
+		}
 
 		public static function PrepDataForScript($strData) {
 			$strData = str_replace("\\", "\\\\", $strData);

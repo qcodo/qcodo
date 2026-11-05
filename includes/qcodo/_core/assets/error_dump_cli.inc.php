@@ -37,15 +37,4 @@
 		printf("Report NOT Logged\r\n");
 	}
 
-	if (QErrorHandler::$FileNameOfError) { ?>
-<!--qcodo--<error valid="true">
-<type><?php print(QErrorHandler::$Type); ?></type>
-<title><?php print(QErrorHandler::$Message); ?></title>
-<datetime><?php print(QErrorHandler::$DateTimeOfError); ?></datetime>
-<isoDateTime><?php print(QErrorHandler::$IsoDateTimeOfError); ?></isoDateTime>
-<filename><?php print(QErrorHandler::$FileNameOfError); ?></filename>
-<script>PHP CLI <?php print(QApplicationBase::$application->scriptName); ?></script>
-<server><?php if (array_key_exists('PWD', $_SERVER)) print($_SERVER['PWD']); ?></server>
-<agent><?php if (array_key_exists('USER', $_SERVER)) print($_SERVER['USER']); ?></agent>
-</error>-->
-<?php } ?>
+	if (QErrorHandler::$FileNameOfError) print(QErrorHandler::GetMetadataComment(true));

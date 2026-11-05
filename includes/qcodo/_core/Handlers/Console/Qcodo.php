@@ -840,4 +840,11 @@ EOT
 		}
 
 	}
+
+	public function TypeList($typeName) {
+		$xml = simplexml_load_file(__APPLICATION__ . '/configuration/codegen/codegen.xml');
+		$classNane = sprintf('%s\\Models\\Database\\%s', (string) $xml->name->attributes()['application'], $typeName);
+		$array = array_values($classNane::$TokenArray);
+		print str_replace('","', '", "', json_encode($array));
+	}
 }
