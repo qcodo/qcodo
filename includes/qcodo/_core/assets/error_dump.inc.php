@@ -4,42 +4,39 @@
 	 *
 	 * ALL of the error's data is embedded as JSON (QErrorHandler::GetErrorDataScript(), i.e.
 	 * <script type="application/json" id="qcodo-error-data">), and the inline script below renders the page
-	 * from it.  Nothing here depends on anything outside this file, so a logged error can be opened anywhere.
-	 * The script only ever sets text (textContent), never HTML, so nothing in an error can inject markup.
+	 * from it -- with the same look and layout as the error page has always had.  Nothing here depends on
+	 * anything outside this file, so a logged error can be opened anywhere.  The script only ever sets text
+	 * (textContent), never HTML, so nothing in an error can inject markup.  (No <!DOCTYPE>, as before: the page is
+	 * laid out exactly as it always has been.)
 	 */
 	$__exc_StrTitle = htmlspecialchars(sprintf('PHP %s - %s', QErrorHandler::$Type, QErrorHandler::$Message), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-?><!DOCTYPE html>
-<html lang="en">
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<meta name="robots" content="noindex, nofollow">
-	<title><?php print($__exc_StrTitle); ?></title>
-	<style>
-		body { margin: 0; background: #fff; color: #222; font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
-		pre, code { font-family: 'Lucida Console', 'Courier New', Courier, monospace; font-size: 11px; line-height: 14px; }
-		pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
-		a { color: #440066; }
-		.heading { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; background: #440066; color: #fff; padding: 10px; }
-		.heading .script { font-family: Verdana, Arial, Helvetica, sans-serif; font-size: 18px; font-weight: bold; word-break: break-all; }
-		.heading .small { font-size: 10px; font-weight: normal; display: block; }
-		.heading .environment { font-family: Verdana, Arial, Helvetica, sans-serif; font-size: 10px; text-align: right; }
-		.page { padding: 10px; }
-		.title { font-family: Verdana, Arial, Helvetica, sans-serif; font-size: 19px; font-style: italic; color: #330055; white-space: pre-wrap; word-break: break-word; margin: 0 0 10px 0; }
-		.field { margin: 0 0 12px 0; }
-		.field b { margin-right: 6px; }
-		.code { background: #f4eeff; padding: 6px 10px; margin: 6px 0 12px 0; overflow-x: auto; }
-		.highlight { color: #f00; }
-		details { margin: 0 0 12px 0; }
-		details summary { cursor: pointer; font-weight: bold; }
-		details details { margin: 4px 0 4px 16px; }
-		details details summary { font-weight: normal; font-family: 'Lucida Console', 'Courier New', Courier, monospace; font-size: 11px; }
-		.footer { border-top: 1px solid #ddd; margin-top: 10px; padding-top: 8px; text-align: center; font-style: italic; }
-		.noscript { padding: 10px; }
-	</style>
-</head>
-<body>
-	<div id="qcodo-error"><noscript><div class="noscript"><b><?php print($__exc_StrTitle); ?></b><br/>This error report renders itself with JavaScript: please enable it to view the report.</div></noscript></div>
+?><html>
+	<head>
+		<meta charset="utf-8">
+		<meta name="robots" content="noindex, nofollow">
+		<title><?php print($__exc_StrTitle); ?></title>
+		<style>
+			body { font-family: 'Arial', 'Helvetica', 'sans-serif'; font-size: 11px; margin: 0; background-color: #ffffff; }
+			a:link, a:visited { text-decoration: none; }
+			a:hover { text-decoration: underline; }
+			pre { font-family: 'Lucida Console', 'Courier New', 'Courier', 'monospaced'; font-size: 11px; line-height: 13px; }
+			.page { padding: 10px; }
+			.headingLeft { background-color: #440066; color: #ffffff; padding: 10px 0px 10px 10px; font-family: 'Verdana', 'Arial', 'Helvetica', 'sans-serif'; font-size: 18px; font-weight: bold; width: 70%; vertical-align: middle; }
+			.headingLeftSmall { font-size: 10px; }
+			.headingRight { background-color: #440066; color: #ffffff; padding: 0px 10px 10px 10px; font-family: 'Verdana', 'Arial', 'Helvetica', 'sans-serif'; font-size: 10px; width: 30%; vertical-align: middle; text-align: right; }
+			.title { font-family: 'Verdana', 'Arial', 'Helvetica', 'sans-serif'; font-size: 19px; font-style: italic; color: #330055; white-space: pre-wrap; }
+			.code { background-color: #f4eeff; padding: 1px 10px 1px 10px; }
+			.highlight { color: #f00; }
+			details.globals { margin: 0 0 12px 0; }
+			details.globals summary { cursor: pointer; font-weight: bold; }
+			details.globals details { margin: 4px 0 4px 16px; }
+			details.globals details summary { font-weight: normal; font-family: 'Lucida Console', 'Courier New', 'Courier', 'monospaced'; font-size: 11px; }
+			details.globals .code { padding: 6px 10px; margin: 6px 0; }
+			details.globals pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+		</style>
+	</head>
+	<body>
+	<div id="qcodo-error"><noscript><div class="page"><span class="title"><?php print($__exc_StrTitle); ?></span><br/><br/>This error report renders itself with JavaScript: please enable it to view the report.</div></noscript></div>
 	<?php print(QErrorHandler::GetErrorDataScript()); ?>
 
 	<script>
@@ -53,6 +50,7 @@
 			}
 			var details = data.details || {};
 			var environment = details.environment || {};
+			var nbsp = ' ';
 
 			// Creates an element: el('div', {className: 'x'}, ['text', otherElement, ...]).  Text only, never HTML.
 			function el(tag, properties, children) {
@@ -64,111 +62,111 @@
 				});
 				return element;
 			}
+			function text(value) { return ((value === null) || (value === undefined)) ? '' : String(value); }
 			function present(value) { return (value !== null) && (value !== undefined) && (value !== ''); }
-			// "Label: value", or nothing if there is no value
-			function field(label, value) {
-				return present(value) ? el('div', {className: 'field'}, [el('b', null, [label + ':']), String(value)]) : null;
+			function br() { return el('br'); }
+			function bold(label) { return el('b', null, [label]); }
+			// A link that runs the given function
+			function link(label, onClick) {
+				var a = el('a', {href: '#'}, [label]);
+				a.onclick = function () { onClick(); return false; };
+				return a;
 			}
-			// A collapsible section
-			function section(label, content, open) {
-				return el('details', {open: !!open}, [el('summary', null, [label]), content]);
+			// A "Show/Hide" link for the given element
+			function toggle(element) {
+				return link('Show/Hide', function () { element.style.display = element.style.display ? '' : 'none'; });
 			}
-			function code(text) {
-				return el('div', {className: 'code'}, [el('pre', null, [present(text) ? String(text) : ''])]);
-			}
-			function join(parts) {
-				return parts.filter(function (part) { return present(part[1]); }).map(function (part) { return part[0] + ': ' + part[1]; }).join(';  ');
+			function code(content) {
+				return el('div', {className: 'code'}, [el('pre', null, [content])]);
 			}
 
 			var type = data.type || 'Error';
-			document.title = 'PHP ' + type + ' - ' + (data.title || '');
+			document.title = 'PHP ' + type + ' - ' + text(data.title);
 
 			var root = document.getElementById('qcodo-error');
 			root.textContent = '';
 
 			// Heading: where it happened, and the environment it happened in
-			root.appendChild(el('div', {className: 'heading'}, [
-				el('div', {className: 'script'}, [
-					el('span', {className: 'small'}, [type + (data.consoleMode ? ' in PHP CLI Script' : ' in PHP Script')]),
-					data.script || ''
+			var environmentCell = el('td', {className: 'headingRight', noWrap: true}, [
+				bold('PHP Version:'), ' ' + text(environment.phpVersion) + ';' + nbsp + nbsp,
+				bold('Zend Engine Version:'), ' ' + text(environment.zendVersion) + ';' + nbsp + nbsp,
+				bold('Qcodo Version:'), ' ' + text(environment.qcodoVersion), br()
+			]);
+			if (present(environment.operatingSystem))
+				[bold('Operating System:'), ' ' + environment.operatingSystem + ';' + nbsp + nbsp].forEach(function (node) { environmentCell.appendChild(typeof node === 'object' ? node : document.createTextNode(node)); });
+			(data.consoleMode ?
+				[bold('Working Directory:'), ' ' + text(environment.workingDirectory) + ';' + nbsp + nbsp, bold('Run As User:'), ' ' + text(environment.runAsUser)] :
+				[bold('Application:'), ' ' + text(environment.serverSoftware) + ';' + nbsp + nbsp, bold('Server Name:'), ' ' + text(environment.serverName), br(),
+					bold('HTTP User Agent:'), ' ' + text(environment.httpUserAgent)]
+			).forEach(function (node) { environmentCell.appendChild(typeof node === 'object' ? node : document.createTextNode(node)); });
+
+			root.appendChild(el('table', {border: '0', cellSpacing: '0', width: '100%'}, [el('tbody', null, [el('tr', null, [
+				el('td', {className: 'headingLeft', noWrap: true}, [
+					el('span', {className: 'headingLeftSmall'}, [type + (data.consoleMode ? ' in PHP CLI Script' : ' in PHP Script'), br()]),
+					text(data.script)
 				]),
-				el('div', {className: 'environment'}, [
-					join([['PHP Version', environment.phpVersion], ['Zend Engine Version', environment.zendVersion], ['Qcodo Version', environment.qcodoVersion]]),
-					el('br'),
-					data.consoleMode ?
-						join([['Operating System', environment.operatingSystem], ['Working Directory', environment.workingDirectory], ['Run As User', environment.runAsUser]]) :
-						join([['Operating System', environment.operatingSystem], ['Application', environment.serverSoftware], ['Server Name', environment.serverName]]),
-					data.consoleMode ? null : el('br'),
-					data.consoleMode ? null : join([['HTTP User Agent', environment.httpUserAgent]])
-				])
-			]));
+				environmentCell
+			])])]));
 
 			var page = el('div', {className: 'page'});
 			root.appendChild(page);
-			// Adds to the page, skipping anything empty (e.g. a field with no value)
-			function append(child) { if (child) page.appendChild(child); }
+			function append() { for (var i = 0; i < arguments.length; i++) if (arguments[i]) page.appendChild(typeof arguments[i] === 'object' ? arguments[i] : document.createTextNode(arguments[i])); }
 
-			append(el('div', {className: 'title'}, [
-				present(data.additionalMessage) ? data.additionalMessage + '\n' + (data.title || '') : (data.title || '')
-			]));
-			append(field(type + ' Type', data.objectType));
-			append(field('Code', data.code));
+			// The message
+			append(el('span', {className: 'title'}, [present(data.additionalMessage) ? data.additionalMessage + '\n' + text(data.title) : text(data.title)]), br());
 
-			// The request (web only)
-			if (!data.consoleMode && (present(data.requestUri) || present(data.clientIp))) {
-				append(field('Request', [data.httpMethod, data.requestUri].filter(present).join(' ')));
-				append(field('Host', data.httpHost));
-				append(field('Client IP', data.clientIp));
-				append(field('Request ID', data.requestId));
-			}
+			// Type (and the exception's code, if it has one)
+			append(bold(type + ' Type:'), nbsp + nbsp + ' ' + text(data.objectType));
+			if (present(data.code) && (data.code !== 0) && (data.code !== '0'))
+				append(' ' + nbsp + nbsp + nbsp + nbsp, bold('Code:'), nbsp + nbsp + ' ' + text(data.code));
+			append(br(), br());
 
 			if (present(details.renderedPage)) {
-				var renderLink = el('a', {href: '#'}, ['Click here']);
-				renderLink.onclick = function () {
-					// As before: shown in a new window, as HTML (but its scripts are not run)
+				append(bold('Rendered Page:'), nbsp + nbsp, link('Click here', function () {
+					// Shown in a new window, as HTML (but its scripts are not run)
 					var renderWindow = window.open('', '_blank');
 					if (renderWindow) renderWindow.document.body.innerHTML = details.renderedPage;
-					return false;
-				};
-				append(el('div', {className: 'field'}, [el('b', null, ['Rendered Page:']), renderLink, ' to view contents able to be rendered']));
+				}), ' to view contents able to be rendered', br(), br());
 			}
 
 			// Source file, with the lines around the error
-			append(el('div', {className: 'field'}, [
-				el('b', null, ['Source File:']), data.sourceFile || '', '    ', el('b', null, ['Line:']), present(data.sourceLine) ? String(data.sourceLine) : ''
-			]));
+			append(bold('Source File:'), nbsp + nbsp + ' ' + text(data.sourceFile) + ' ' + nbsp + nbsp + nbsp + nbsp, bold('Line:'), nbsp + nbsp + ' ' + text(data.sourceLine), br(), br());
 			var listing = el('pre');
 			(details.sourceListing || []).forEach(function (line) {
-				var text = (present(line.line) ? 'Line ' + line.line + ':    ' : '') + line.text + '\n';
-				listing.appendChild(line.highlight ? el('span', {className: 'highlight'}, [text]) : document.createTextNode(text));
+				var lineText = (present(line.line) ? 'Line ' + line.line + ':    ' : '') + text(line.text) + '\n';
+				listing.appendChild(line.highlight ? el('span', {className: 'highlight'}, [lineText]) : document.createTextNode(lineText));
 			});
-			append(el('div', {className: 'code'}, [listing]));
+			append(el('div', {className: 'code'}, [listing]), br());
 
 			// Attributes (e.g. the database error number, and the query)
 			(data.attributes || []).forEach(function (attribute) {
-				if (attribute.multiLine)
-					append(section(attribute.label, code(attribute.contents), false));
-				else
-					append(field(attribute.label, attribute.contents));
+				append(bold(text(attribute.label) + ':'), nbsp + nbsp + ' ');
+				if (attribute.multiLine) {
+					var contents = code(text(attribute.contents));
+					contents.style.display = 'none';
+					append(toggle(contents), br(), br(), contents, br());
+				} else {
+					append(text(attribute.contents), br(), br());
+				}
 			});
 
-			append(el('div', {className: 'field'}, [el('b', null, ['Call Stack:'])]));
-			append(code(data.stackTrace));
+			// Call stack
+			append(bold('Call Stack:'), br(), br(), code(text(data.stackTrace)), br());
 
-			// Every global variable, each collapsible
-			var globals = el('div');
+			// Every global variable: the whole list collapses, and so does each variable's dump (shown in place)
+			var globals = el('details', {className: 'globals'}, [el('summary', null, ['Global Variables Dump'])]);
 			(details.globals || []).forEach(function (variable) {
-				globals.appendChild(section(variable.name, code(variable.dump), false));
+				globals.appendChild(el('details', null, [el('summary', null, [text(variable.name)]), code(text(variable.dump))]));
 			});
-			append(section('Global Variables Dump', globals, false));
+			append(globals);
 
-			append(el('div', {className: 'footer'}, [
-				type + ' Report Generated:  ' + (data.datetime || data.isoDateTime || ''),
-				el('br'),
-				present(data.filename) ? type + ' Report Logged:  ' + data.filename : type + ' Report NOT Logged'
-			]));
+			append(el('hr', {width: '100%', size: '1', color: '#dddddd'}));
+			append(el('center', null, [el('em', null, [
+				type + ' Report Generated:' + nbsp + nbsp + text(data.datetime || data.isoDateTime), br(),
+				present(data.filename) ? type + ' Report Logged:' + nbsp + nbsp + data.filename : type + ' Report NOT Logged'
+			])]));
 		})();
 	</script>
-</body>
+	</body>
 </html>
 <?php unset($__exc_StrTitle); ?>
