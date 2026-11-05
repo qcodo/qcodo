@@ -1,9 +1,10 @@
 <?php
 	class QErrorLogViewer extends QBaseClass {
 		/**
-		 * Bumped whenever the structure of the cache (log.json) changes, so that an old cache is rebuilt
+		 * Bumped whenever the structure of the cache (log.json) or what goes into it changes, so that an old
+		 * cache is rebuilt from the files (rather than any of its entries reused)
 		 */
-		const CacheVersion = 2;
+		const CacheVersion = 3;
 
 		protected $strFileArray = array();
 		protected $strErrorLogPath;
@@ -28,14 +29,6 @@
 		 */
 		public function GetLogCachePath() {
 			return $this->strErrorLogPath . '/log.json';
-		}
-
-		/**
-		 * @deprecated the cache is now log.json (see GetLogCachePath()); log.xml is removed when the cache is rebuilt
-		 * @return string
-		 */
-		public function GetLogXmlPath() {
-			return $this->strErrorLogPath . '/log.xml';
 		}
 
 		/**
@@ -70,10 +63,10 @@
 		 *
 		 * Note that pagination is not allowed for this -- you must view all items.
 		 *
-		 * Each item is the metadata of one logged error (see QErrorHandler::GetMetadata()), with at least
-		 * valid, filename, isoDateTime, type, title, script, server and agent.  An item whose file has no
-		 * readable metadata has valid = false, and only filename and isoDateTime (from the filename).
-		 * Error logs written before the metadata became JSON (with the old XML metadata) are read too.
+		 * Each item is the metadata of one logged error (QErrorHandler::GetMetadata(): the error's data
+		 * without its "details"), with at least valid, filename, isoDateTime, type, title, script, server and
+		 * agent.  An item whose file has no readable data has valid = false, and only filename and isoDateTime
+		 * (from the filename).
 		 * @return stdClass[]
 		 */
 		public function GetAsDataSource() {
@@ -81,73 +74,40 @@
 		}
 
 		/**
-		 * Reads the metadata of one logged error file: the JSON metadata, or else the old XML metadata
+		 * Reads the data of one logged error file: the JSON in its
+		 * <script type="application/json" id="qcodo-error-data"> (see QErrorHandler::GetErrorData()).  That
+		 * JSON can never contain a "<" (JSON_HEX_TAG), so the first "</script>" after the start is its end.
 		 * @param string $strFilePath absolute path to the logged error file
-		 * @return stdClass the metadata, with valid = false if none could be read
+		 * @param boolean $blnIncludeDetails whether to keep the "details" (environment, source listing, rendered
+		 *        page and global variables), or only the metadata (what the error log lists)
+		 * @return stdClass the data, with valid = false if none could be read
 		 */
-		public static function ParseErrorFile($strFilePath) {
+		public static function ParseErrorFile($strFilePath, $blnIncludeDetails = false) {
 			$strFile = basename($strFilePath);
 			$strFileContent = @file_get_contents($strFilePath);
 
 			if ($strFileContent !== false) {
-				// JSON metadata (the last occurrence, in case the rendered page itself contained a marker)
-				$intPos = strrpos($strFileContent, QErrorHandler::MetadataMarker);
+				$intPos = strpos($strFileContent, QErrorHandler::DataScriptStart);
 				if ($intPos !== false) {
-					$intStart = $intPos + strlen(QErrorHandler::MetadataMarker);
-					$intEnd = strpos($strFileContent, QErrorHandler::MetadataEndMarker, $intStart);
+					$intStart = $intPos + strlen(QErrorHandler::DataScriptStart);
+					$intEnd = strpos($strFileContent, QErrorHandler::DataScriptEnd, $intStart);
 					if ($intEnd !== false) {
-						$objMetadata = json_decode(substr($strFileContent, $intStart, $intEnd - $intStart));
-						if ($objMetadata instanceof stdClass) {
-							$objMetadata->filename = $strFile;
-							return $objMetadata;
+						$objData = json_decode(substr($strFileContent, $intStart, $intEnd - $intStart));
+						if ($objData instanceof stdClass) {
+							if (!$blnIncludeDetails) unset($objData->details);
+							$objData->filename = $strFile;
+							return $objData;
 						}
 					}
 				}
-
-				// Old XML metadata
-				$objMetadata = QErrorLogViewer::ParseLegacyXmlMetadata($strFileContent);
-				if ($objMetadata) {
-					$objMetadata->filename = $strFile;
-					return $objMetadata;
-				}
 			}
 
-			// No readable metadata: all we know is the filename, and the date/time it encodes
-			$objMetadata = new stdClass();
-			$objMetadata->valid = false;
-			$objMetadata->filename = $strFile;
-			$objMetadata->isoDateTime = substr($strFile, 12, 10) . ' ' . substr($strFile, 23, 2) . ':' . substr($strFile, 25, 2) . ':' . substr($strFile, 27, 2);
-			return $objMetadata;
-		}
-
-		/**
-		 * The metadata of an error logged before it became JSON: an "<!--qcodo--<error>...</error>-->" block.
-		 * Its values were written unescaped, so a value with a "<" or "&" makes the XML unreadable.
-		 * @param string $strFileContent
-		 * @return stdClass|null null if there is no such block, or it cannot be read
-		 */
-		protected static function ParseLegacyXmlMetadata($strFileContent) {
-			$intPos = strpos($strFileContent, '<!--qcodo--');
-			if ($intPos === false) return null;
-
-			$strXml = substr($strFileContent, $intPos + strlen('<!--qcodo--'));
-			$intPos = strpos($strXml, '</error>');
-			if ($intPos === false) return null;
-			$strXml = substr($strXml, 0, $intPos + strlen('</error>'));
-
-			$blnPreviousFlag = libxml_use_internal_errors(true);
-			$objXml = simplexml_load_string($strXml);
-			libxml_clear_errors();
-			libxml_use_internal_errors($blnPreviousFlag);
-			if (!$objXml) return null;
-
-			$objMetadata = new stdClass();
-			$objMetadata->valid = true;
-			$objMetadata->version = 0;
-			foreach (array('type', 'title', 'datetime', 'isoDateTime', 'filename', 'script', 'server', 'agent') as $strKey) {
-				$objMetadata->$strKey = isset($objXml->$strKey) ? (string) $objXml->$strKey : null;
-			}
-			return $objMetadata;
+			// No readable data: all we know is the filename, and the date/time it encodes
+			$objData = new stdClass();
+			$objData->valid = false;
+			$objData->filename = $strFile;
+			$objData->isoDateTime = substr($strFile, 12, 10) . ' ' . substr($strFile, 23, 2) . ':' . substr($strFile, 25, 2) . ':' . substr($strFile, 27, 2);
+			return $objData;
 		}
 
 		/**
@@ -165,13 +125,13 @@
 
 		/**
 		 * Builds (and saves) the cache of every logged error's metadata, reusing whatever the previous cache
-		 * already holds for a file, so that only new files are read
+		 * (if it is of this CacheVersion) already holds for a file, so that only new files are read
 		 * @param stdClass|null $objPreviousCache
 		 * @return stdClass[] the metadata of every logged error, in filename order
 		 */
 		protected function GenerateLogCache($objPreviousCache) {
 			$objPreviousByFilename = array();
-			if ($objPreviousCache) {
+			if ($objPreviousCache && isset($objPreviousCache->version) && ($objPreviousCache->version == QErrorLogViewer::CacheVersion)) {
 				foreach ($objPreviousCache->errors as $objMetadata) {
 					if (isset($objMetadata->filename)) $objPreviousByFilename[$objMetadata->filename] = $objMetadata;
 				}
@@ -193,9 +153,6 @@
 
 			@file_put_contents($this->GetLogCachePath(),
 				json_encode($objCache, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR));
-
-			// The cache before it became JSON
-			if (is_file($this->GetLogXmlPath())) @unlink($this->GetLogXmlPath());
 
 			return $objErrorArray;
 		}

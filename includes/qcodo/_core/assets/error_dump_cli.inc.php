@@ -37,4 +37,4 @@
 		printf("Report NOT Logged\r\n");
 	}
 
-	if (QErrorHandler::$FileNameOfError) print(QErrorHandler::GetMetadataComment(true));
+	// (This is only the terminal's report: the logged file is always the HTML page, error_dump.inc.php)

@@ -9,6 +9,12 @@
 	 *
 	 * Therefore, all classes and functionality for error handling must be defined in this class
 	 * in order to minimize any dependency on the rest of the framework.
+	 *
+	 * A logged error is a self-contained HTML file (assets/error_dump.inc.php): ALL of the error's data is
+	 * embedded in it as JSON (see GetErrorData()), in
+	 *     <script type="application/json" id="qcodo-error-data">{...}</script>
+	 * and the page renders itself from that JSON with its own inline script.  QErrorLogViewer reads the JSON
+	 * back out of the file.
 	 */
 	class QErrorHandler {
 		// Static Properties that should always be set on any error
@@ -18,6 +24,11 @@
 		public static $Filename;
 		public static $LineNumber;
 		public static $StackTrace;
+		/**
+		 * The exception's code (getCode()), or null for a PHP error
+		 * @var mixed $Code
+		 */
+		public static $Code;
 
 		// Properties that are calculated based on the error information above
 		public static $FileLinesArray;
@@ -36,20 +47,42 @@
 		public static $CliReportWidth = 138;
 
 		/**
-		 * The logged error dump ends with its metadata as JSON, inside an HTML comment:
-		 *     <!--qcodo-json:{"valid":true,"type":"Exception",...}-->
-		 * (QErrorLogViewer reads it back.)  The JSON is encoded with JSON_HEX_TAG, so it can never contain
-		 * a ">", and the first "-->" after the marker is always the end of it.
+		 * Optional: called by SaveToErrorLog() after every error is logged, as
+		 *     callback(array $metadata, string $filePath)
+		 * where $metadata is GetMetadata() -- e.g. to also write the error out as a structured log line.
+		 * Anything it throws is caught and ignored: it can never break error handling.
+		 * @var callable|null $ErrorLoggedCallback
 		 */
-		const MetadataMarker = '<!--qcodo-json:';
-		const MetadataEndMarker = '-->';
+		public static $ErrorLoggedCallback = null;
 
 		/**
-		 * Version of the metadata's JSON structure, as its "version" property
+		 * The JSON of a logged error file sits between these two (see GetErrorDataScript()).  It is encoded
+		 * with JSON_HEX_TAG, so it can never contain a "<" -- and the first "</script>" after the start is
+		 * always the end of it.
 		 */
-		const MetadataVersion = 1;
+		const DataScriptStart = '<script type="application/json" id="qcodo-error-data">';
+		const DataScriptEnd = '</script>';
+
+		/**
+		 * Version of the JSON structure, as its "version" property
+		 */
+		const MetadataVersion = 2;
+
+		/**
+		 * Lines of the source file shown on either side of the error's line
+		 */
+		const SourceListingContext = 5;
+
+		/**
+		 * Whether Run() (i.e. Qcodo's own error/exception handling) is under way -- as opposed to an
+		 * application generating and logging a dump standalone (see GenerateDump())
+		 * @var boolean $blnRunning
+		 */
+		protected static $blnRunning = false;
 
 		protected static function Run() {
+			QErrorHandler::$blnRunning = true;
+
 			// Get the RenderedPage (if applicable)
 			if (ob_get_length()) {
 				QErrorHandler::$RenderedPage = ob_get_contents();
@@ -61,21 +94,22 @@
 			// Calculate the supporting properties (FileLinesArray, MessageBody, DateTime, log filename, etc.)
 			QErrorHandler::CalculateProperties();
 
-			if (!QApplicationBase::$application->consoleModeFlag) header("HTTP/1.1 500 Internal Server Error");
+			$blnConsoleModeFlag = QApplicationBase::$application->consoleModeFlag;
+			if (!$blnConsoleModeFlag) header("HTTP/1.1 500 Internal Server Error");
 
-			// Generate the Error Dump
-			$strDumpContent = QErrorHandler::GenerateDump(QApplicationBase::$application->consoleModeFlag);
+			// Generate the Error Dump: the self-contained HTML page, or for the CLI, the text report
+			$strDumpContent = QErrorHandler::GenerateDump($blnConsoleModeFlag);
 
 			// Output the dump so it gets displayed to the user (unless a friendly error page overrides it below)
 			if (!ob_get_level()) ob_start();
 			print($strDumpContent);
 
-			// Do We Log???
+			// Do We Log???  (Always as the HTML page, even for the CLI)
 			if (defined('__ERROR_LOG__') && __ERROR_LOG__ && defined('ERROR_LOG_FLAG') && ERROR_LOG_FLAG) {
-				QErrorHandler::SaveToErrorLog($strDumpContent);
+				QErrorHandler::SaveToErrorLog($blnConsoleModeFlag ? QErrorHandler::GenerateDump(false) : $strDumpContent);
 			}
 
-			if (defined('ERROR_FRIENDLY_PAGE_PATH') && ERROR_FRIENDLY_PAGE_PATH && !QApplicationBase::$application->consoleModeFlag) {
+			if (defined('ERROR_FRIENDLY_PAGE_PATH') && ERROR_FRIENDLY_PAGE_PATH && !$blnConsoleModeFlag) {
 				// Reset the Buffer
 				while(ob_get_level()) ob_end_clean();
 				require(ERROR_FRIENDLY_PAGE_PATH);
@@ -98,7 +132,8 @@
 			else
 				QErrorHandler::$FileLinesArray = array('File Not Found: ' . QErrorHandler::$Filename);
 
-			// Set up the MessageBody
+			// Set up the MessageBody (HTML -- kept for applications that use it; the error page itself
+			// renders the message from the JSON)
 			if (QErrorHandler::$AdditionalMessage)
 				QErrorHandler::$MessageBody = htmlentities(QErrorHandler::$AdditionalMessage) . '<br/>' . htmlentities(QErrorHandler::$Message);
 			else
@@ -119,6 +154,29 @@
 		}
 
 		/**
+		 * Clears every property describing the error, so that a dump generated standalone (see
+		 * GenerateDump()) doesn't leave QErrorHandler looking as if an error were being handled -- which
+		 * would make HandleError() / HandleThrowable() ignore any later error in the same request.
+		 */
+		protected static function ResetState() {
+			QErrorHandler::$Type = null;
+			QErrorHandler::$Message = null;
+			QErrorHandler::$ObjectType = null;
+			QErrorHandler::$Filename = null;
+			QErrorHandler::$LineNumber = null;
+			QErrorHandler::$StackTrace = null;
+			QErrorHandler::$Code = null;
+			QErrorHandler::$FileLinesArray = null;
+			QErrorHandler::$MessageBody = null;
+			QErrorHandler::$RenderedPage = null;
+			QErrorHandler::$ErrorAttributeArray = array();
+			QErrorHandler::$AdditionalMessage = null;
+			QErrorHandler::$DateTimeOfError = null;
+			QErrorHandler::$FileNameOfError = null;
+			QErrorHandler::$IsoDateTimeOfError = null;
+		}
+
+		/**
 		 * Populates the base QErrorHandler properties from a given Throwable/Exception. This is the
 		 * same setup performed by HandleThrowableOrException(), factored out so that the dump can also
 		 * be generated standalone (see GenerateDump()).
@@ -132,6 +190,7 @@
 			QErrorHandler::$Filename = $objException->getFile();
 			QErrorHandler::$LineNumber = $objException->getLine();
 			QErrorHandler::$StackTrace = trim($objException->getTraceAsString());
+			QErrorHandler::$Code = $objException->getCode();
 
 			// Special Setup for Database Exceptions
 			if ($objException instanceof QDatabaseExceptionBase) {
@@ -151,7 +210,8 @@
 		}
 
 		/**
-		 * Generates and returns the error dump as a string.
+		 * Generates and returns the error dump as a string: the self-contained HTML page (see
+		 * assets/error_dump.inc.php), or for the CLI, the text report (assets/error_dump_cli.inc.php).
 		 *
 		 * Normally this is called from within Run() after the QErrorHandler properties have already
 		 * been set up. However, if a Throwable/Exception is passed in, this will first populate all of
@@ -161,7 +221,9 @@
 		 *     $dump = QErrorHandler::GenerateDump(false, $exception);
 		 *     QErrorHandler::SaveToErrorLog($dump);
 		 *
-		 * @param boolean $blnConsoleModeFlag whether to generate the CLI-formatted dump (vs. the HTML dump)
+		 * (SaveToErrorLog() then clears those properties again, so that later errors are still handled.)
+		 *
+		 * @param boolean $blnConsoleModeFlag whether to generate the CLI text report (vs. the HTML page)
 		 * @param Throwable|Exception|null $objException optional exception to populate the dump from
 		 * @return string the generated dump content
 		 */
@@ -169,6 +231,7 @@
 			// If an exception was passed in, then this is being called standalone (i.e. outside of the
 			// normal Run() flow), so populate all of the QErrorHandler properties from it first.
 			if (!is_null($objException)) {
+				if (!QErrorHandler::$blnRunning) QErrorHandler::ResetState();
 				QErrorHandler::SetupFromException($objException);
 				QErrorHandler::CalculateProperties();
 			}
@@ -183,7 +246,8 @@
 		}
 
 		/**
-		 * Logs the given dump content to a file in __ERROR_LOG__, using the calculated FileNameOfError.
+		 * Logs the given dump content to a file in __ERROR_LOG__, using the calculated FileNameOfError,
+		 * and then calls the ErrorLoggedCallback (if set).
 		 * @param string $strDumpContent the dump content to log (e.g. the return value of GenerateDump())
 		 */
 		public static function SaveToErrorLog($strDumpContent) {
@@ -191,28 +255,37 @@
 			$strFileName = sprintf('%s/%s', __ERROR_LOG__, QErrorHandler::$FileNameOfError);
 			file_put_contents($strFileName, $strDumpContent);
 			@chmod($strFileName, 0666);
+
+			if (QErrorHandler::$ErrorLoggedCallback) {
+				try {
+					call_user_func(QErrorHandler::$ErrorLoggedCallback, QErrorHandler::GetMetadata(), $strFileName);
+				} catch (Throwable $objThrowable) {
+					// Never let the callback break error handling
+				}
+			}
+
+			// Logged standalone (outside of Run()): don't leave the error's properties set
+			if (!QErrorHandler::$blnRunning) QErrorHandler::ResetState();
 		}
 
-
-
 		/**
-		 * The metadata of the error currently being handled (CalculateProperties() must have run), as the
-		 * associative array that the logged dump embeds as JSON (see GetMetadataComment()) and that
-		 * QErrorLogViewer reads back.  Also usable by an application that wants to log the error elsewhere,
-		 * e.g. as a structured log line.
+		 * The summary of the error currently being handled (CalculateProperties() must have run): what the
+		 * error log viewer lists, and what ErrorLoggedCallback is given.  GetErrorData() adds the details.
 		 *
-		 * Always present: valid, version, type, objectType, title, additionalMessage, datetime, isoDateTime,
-		 * filename, sourceFile, sourceLine, stackTrace, attributes, consoleMode, script, server and agent.
-		 * For a web request also: httpMethod, requestUri, httpHost, clientIp and requestId (Apache's
-		 * mod_unique_id UNIQUE_ID, if enabled).  Anything not known is null.
+		 * Always present: valid, version, type, objectType, code, title, additionalMessage, datetime,
+		 * isoDateTime, filename, sourceFile, sourceLine, stackTrace, attributes, consoleMode, script, server
+		 * and agent.  For a web request also: httpMethod, requestUri, httpHost, clientIp and requestId
+		 * (Apache's mod_unique_id UNIQUE_ID, if enabled).  Anything not known is null.
 		 *
-		 * script / server / agent keep the meanings they had in the old XML metadata: for a web request, the
-		 * PHP_SELF, SERVER_NAME and User-Agent; for the CLI, "PHP CLI <script>", the working directory and the
-		 * user it ran as.
-		 * @param boolean $blnConsoleModeFlag
+		 * script / server / agent: for a web request, the script (or for a web service, the request's path),
+		 * SERVER_NAME and User-Agent; for the CLI, "PHP CLI <script>", the working directory and the user it
+		 * ran as.
+		 * @param boolean|null $blnConsoleModeFlag whether the error happened in the CLI; null to work it out
 		 * @return array
 		 */
-		public static function GetMetadata($blnConsoleModeFlag) {
+		public static function GetMetadata($blnConsoleModeFlag = null) {
+			if (is_null($blnConsoleModeFlag)) $blnConsoleModeFlag = QErrorHandler::IsConsoleMode();
+
 			$strAttributeArray = array();
 			foreach (QErrorHandler::$ErrorAttributeArray as $objErrorAttribute) {
 				$strAttributeArray[] = array(
@@ -228,6 +301,7 @@
 				'version' => QErrorHandler::MetadataVersion,
 				'type' => QErrorHandler::$Type,
 				'objectType' => QErrorHandler::$ObjectType,
+				'code' => (is_null(QErrorHandler::$Code) || is_scalar(QErrorHandler::$Code)) ? QErrorHandler::$Code : (string) QErrorHandler::$Code,
 				'title' => QErrorHandler::$Message,
 				'additionalMessage' => QErrorHandler::$AdditionalMessage ? QErrorHandler::$AdditionalMessage : null,
 				'datetime' => QErrorHandler::$DateTimeOfError,
@@ -241,11 +315,12 @@
 			);
 
 			if ($blnConsoleModeFlag) {
-				$mixMetadataArray['script'] = 'PHP CLI ' . QApplicationBase::$application->scriptName;
+				$mixMetadataArray['script'] = 'PHP CLI ' . (class_exists('QApplicationBase', false) && QApplicationBase::$application ? QApplicationBase::$application->scriptName : '');
 				$mixMetadataArray['server'] = QErrorHandler::ServerValue('PWD');
 				$mixMetadataArray['agent'] = QErrorHandler::ServerValue('USER');
 			} else {
-				$mixMetadataArray['script'] = QErrorHandler::ServerValue('PHP_SELF');
+				$objHttpRequest = QErrorHandler::GetWebServiceHttpRequest();
+				$mixMetadataArray['script'] = ($objHttpRequest && isset($objHttpRequest->path)) ? (string) $objHttpRequest->path : QErrorHandler::ServerValue('PHP_SELF');
 				$mixMetadataArray['server'] = QErrorHandler::ServerValue('SERVER_NAME');
 				$mixMetadataArray['agent'] = QErrorHandler::ServerValue('HTTP_USER_AGENT');
 				$mixMetadataArray['httpMethod'] = QErrorHandler::ServerValue('REQUEST_METHOD');
@@ -261,16 +336,138 @@
 		}
 
 		/**
-		 * The metadata (see GetMetadata()) as the HTML comment that ends a logged error dump
-		 * @param boolean $blnConsoleModeFlag
+		 * ALL of the data of the error currently being handled: GetMetadata(), plus a "details" object with
+		 * everything else the error page shows --
+		 *   environment     phpVersion, zendVersion, qcodoVersion, operatingSystem, serverSoftware, serverName,
+		 *                   httpUserAgent, workingDirectory, runAsUser
+		 *   sourceListing   the lines around the error: [{line, text, highlight}]
+		 *   renderedPage    the output the page had produced before the error, or null
+		 *   globals         a dump of every global variable: [{name, dump}]
+		 * @param boolean|null $blnConsoleModeFlag whether the error happened in the CLI; null to work it out
+		 * @return array
+		 */
+		public static function GetErrorData($blnConsoleModeFlag = null) {
+			$mixDataArray = QErrorHandler::GetMetadata($blnConsoleModeFlag);
+			$mixDataArray['details'] = array(
+				'environment' => array(
+					'phpVersion' => PHP_VERSION,
+					'zendVersion' => zend_version(),
+					'qcodoVersion' => defined('QCODO_VERSION') ? QCODO_VERSION : null,
+					'operatingSystem' => QErrorHandler::ServerValue('OS'),
+					'serverSoftware' => QErrorHandler::ServerValue('SERVER_SOFTWARE'),
+					'serverName' => QErrorHandler::ServerValue('SERVER_NAME'),
+					'httpUserAgent' => QErrorHandler::ServerValue('HTTP_USER_AGENT'),
+					'workingDirectory' => QErrorHandler::ServerValue('PWD'),
+					'runAsUser' => QErrorHandler::ServerValue('USER')
+				),
+				'sourceListing' => QErrorHandler::GetSourceListing(),
+				'renderedPage' => isset(QErrorHandler::$RenderedPage) ? (string) QErrorHandler::$RenderedPage : null,
+				'globals' => QErrorHandler::GetGlobalsDump()
+			);
+			return $mixDataArray;
+		}
+
+		/**
+		 * GetErrorData() as the JSON <script> block that a logged error file embeds (see DataScriptStart)
 		 * @return string
 		 */
-		public static function GetMetadataComment($blnConsoleModeFlag) {
-			// JSON_HEX_TAG: no "<" or ">" in the JSON, so it cannot end the comment early.  An error message
-			// can hold anything (e.g. invalid UTF-8 from a database), so substitute rather than fail.
-			$strJson = json_encode(QErrorHandler::GetMetadata($blnConsoleModeFlag),
-				JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
-			return "\n" . QErrorHandler::MetadataMarker . $strJson . QErrorHandler::MetadataEndMarker . "\n";
+		public static function GetErrorDataScript() {
+			return QErrorHandler::DataScriptStart . QErrorHandler::EncodeJson(QErrorHandler::GetErrorData()) . QErrorHandler::DataScriptEnd;
+		}
+
+		/**
+		 * JSON_HEX_TAG: no "<" or ">" in the JSON, so it can never close the <script> it sits in.  An error
+		 * can hold anything (e.g. invalid UTF-8 from a database), so substitute rather than fail.
+		 * @param mixed $mixData
+		 * @return string
+		 */
+		public static function EncodeJson($mixData) {
+			return json_encode($mixData, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+		}
+
+		/**
+		 * @return array the lines of the source file around the error's line: [{line, text, highlight}]
+		 */
+		protected static function GetSourceListing() {
+			$strLineArray = is_array(QErrorHandler::$FileLinesArray) ? QErrorHandler::$FileLinesArray : array();
+			$intErrorLine = (integer) QErrorHandler::$LineNumber;
+
+			$objListingArray = array();
+			$intFirst = max(1, $intErrorLine - QErrorHandler::SourceListingContext);
+			$intLast = min(count($strLineArray), $intErrorLine + QErrorHandler::SourceListingContext);
+			for ($intLine = $intFirst; $intLine <= $intLast; $intLine++) {
+				$objListingArray[] = array(
+					'line' => $intLine,
+					'text' => rtrim($strLineArray[$intLine - 1], "\r\n"),
+					'highlight' => ($intLine == $intErrorLine)
+				);
+			}
+
+			// e.g. "File Not Found: ...": nothing around the line to show, so show what there is
+			if (!count($objListingArray) && count($strLineArray))
+				$objListingArray[] = array('line' => null, 'text' => rtrim($strLineArray[0], "\r\n"), 'highlight' => false);
+
+			return $objListingArray;
+		}
+
+		/**
+		 * @return array a dump of every global variable (and the web service's HttpRequest): [{name, dump}]
+		 */
+		protected static function GetGlobalsDump() {
+			$mixVariableArray = array();
+			foreach ($GLOBALS as $strKey => $mixValue) {
+				if ($strKey === 'GLOBALS') continue;
+				$mixVariableArray[$strKey] = $mixValue;
+			}
+			$objHttpRequest = QErrorHandler::GetWebServiceHttpRequest();
+			if ($objHttpRequest) $mixVariableArray['WebService_HttpRequest'] = $objHttpRequest;
+
+			$strKeyArray = array_keys($mixVariableArray);
+			sort($strKeyArray);
+
+			$objDumpArray = array();
+			foreach ($strKeyArray as $strKey) {
+				if ((strpos($strKey, '__exc_') !== false) || (strpos($strKey, '_DATE_') !== false)) continue;
+
+				try {
+					if (($strKey == 'HTTP_SESSION_VARS') || ($strKey == '_SESSION')) {
+						// QForm state is large and of no use here
+						$mixSessionArray = array();
+						foreach ($mixVariableArray[$strKey] as $strSessionKey => $mixSessionValue) {
+							if (strpos($strSessionKey, 'qform') !== 0)
+								$mixSessionArray[$strSessionKey] = $mixSessionValue;
+						}
+						$strDump = var_export($mixSessionArray, true);
+					} else {
+						$strDump = QErrorHandler::VarExport($mixVariableArray[$strKey], false);
+					}
+				} catch (Throwable $objThrowable) {
+					$strDump = 'Unable to dump this variable: ' . $objThrowable->getMessage();
+				}
+
+				$objDumpArray[] = array('name' => (string) $strKey, 'dump' => $strDump);
+			}
+
+			return $objDumpArray;
+		}
+
+		/**
+		 * @return object|null the HttpRequest of the web service being run (if any)
+		 */
+		protected static function GetWebServiceHttpRequest() {
+			// Only if the web service handler is already loaded: don't autoload anything while handling an error
+			if (class_exists('\Qcodo\Handlers\WebService', false) && \Qcodo\Handlers\WebService::$HttpRequest)
+				return \Qcodo\Handlers\WebService::$HttpRequest;
+			return null;
+		}
+
+		/**
+		 * @return boolean whether we are running in the CLI
+		 */
+		protected static function IsConsoleMode() {
+			if (class_exists('QApplicationBase', false) && QApplicationBase::$application)
+				return (boolean) QApplicationBase::$application->consoleModeFlag;
+			return (PHP_SAPI == 'cli');
 		}
 
 		/**
@@ -336,6 +533,7 @@
 			QErrorHandler::$Message = $strErrorString;
 			QErrorHandler::$Filename = $strErrorFile;
 			QErrorHandler::$LineNumber = $intErrorLine;
+			QErrorHandler::$Code = null;
 
 			switch ($intErrorNumber) {
 				case E_ERROR:
@@ -448,4 +646,3 @@
 			$this->MultiLine = $blnMultiLine;
 		}
 	}
-
